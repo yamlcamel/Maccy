@@ -10,15 +10,18 @@ enum MenuIcon: String, CaseIterable, Identifiable, Defaults.Serializable {
   var id: Self { self }
 
   var image: NSImage {
+    let img: NSImage
     switch self {
     case .postMalone:
-      return NSImage(named: .postMaloneStatusBar)!
+      img = NSImage(named: .postMaloneStatusBar)!
     case .clipboard:
-      return NSImage(named: .clipboard)!
+      img = NSImage(named: .clipboard)!
     case .scissors:
-      return NSImage(named: .scissors)!
+      img = NSImage(named: .scissors)!
     case .paperclip:
-      return NSImage(named: .paperclip)!
+      img = NSImage(named: .paperclip)!
     }
+    img.isTemplate = true
+    return img
   }
 }

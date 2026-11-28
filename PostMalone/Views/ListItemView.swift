@@ -7,7 +7,7 @@ enum SelectionAppearance {
   case bottomConnection
   case topBottomConnection
 
-  func rect(cornerRadius: CGFloat) -> some Shape {
+  func rect(cornerRadius: CGFloat) -> UnevenRoundedRectangle {
     var cornerRadii = RectangleCornerRadii()
     switch self {
     case .none:
@@ -24,7 +24,7 @@ enum SelectionAppearance {
     case .topBottomConnection:
       break
     }
-    return .rect(cornerRadii: cornerRadii)
+    return UnevenRoundedRectangle(cornerRadii: cornerRadii, style: .continuous)
   }
 }
 
