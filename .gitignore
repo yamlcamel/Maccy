@@ -1,5 +1,5 @@
 xcuserdata/
-Maccy.xcodeproj/project.xcworkspace/xcshareddata
+dist/
 .idea
 .DS_Store
-Maccy/.DS_Store
+PostMalone/.DS_Store
