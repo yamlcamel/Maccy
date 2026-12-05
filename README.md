@@ -20,6 +20,10 @@ xcodebuild -project PostMalone.xcodeproj -scheme PostMalone -configuration Relea
 xcodebuild -project PostMalone.xcodeproj -scheme PostMalone test
 ```
 
+## Installing from this checkout
+
+`./install` builds the Release app and installs it at `/Applications/PostMalone.app`. It signs with the `PostMalone Local Code Signing` identity when your login keychain has it, so the Accessibility grant survives rebuilds, and ad hoc otherwise. It skips the build when the installed app is already this commit's build; `./install --force` rebuilds anyway. It replaces only a PostMalone app, and quits and reopens a running copy. The Zedsdead setup runs it for you once Xcode is ready.
+
 ## Installing via Personal Homebrew Tap
 
 1. On a Mac with full Xcode installed, build and package a release archive and print its SHA-256:

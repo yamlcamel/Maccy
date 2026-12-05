@@ -1,0 +1,132 @@
+#!/bin/zsh -f
+# Build PostMalone from this checkout and install it at /Applications/PostMalone.app.
+#
+#   ./install            build and swap the app in, unless the installed copy is this commit's build
+#   ./install --force    rebuild, for example to include uncommitted changes
+#
+# It signs with the "PostMalone Local Code Signing" identity when the login keychain holds it, so the
+# Accessibility grant survives rebuilds; otherwise it signs ad hoc and the grant must be given again.
+# It replaces only a PostMalone app, quits the running copy first and opens the new one after.
+# Needs full Xcode, installed and selected, with its license accepted and first launch finished.
+emulate -L zsh
+setopt err_exit no_unset pipe_fail
+
+checkout=${0:A:h}
+app=/Applications/PostMalone.app
+bundle_id=com.local.postmalone
+identity_name='PostMalone Local Code Signing'
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+[[ $data == /* ]] || data=$HOME/.local/share
+root=$data/postmalone
+# The commit, signing identity, path and CDHash of the copy this script installed.
+record=$root/installed
+usage='Usage: ./install [--force]'
+
+fail() {
+  print -ru2 -- "postmalone install: $*"
+  exit 1
+}
+
+case $#:${1-} in
+  0:) force=0 ;;
+  1:--force) force=1 ;;
+  1:-h|1:--help) print -r -- $usage; exit 0 ;;
+  *) print -ru2 -- $usage; exit 2 ;;
+esac
+
+if ! /usr/bin/xcodebuild -version >/dev/null 2>&1; then
+  fail 'Xcode is not installed and selected. Run: xcodes install --latest --select'
+elif ! /usr/bin/xcodebuild -license check >/dev/null 2>&1; then
+  fail 'The Xcode license is not accepted. Run: sudo xcodebuild -license accept'
+elif ! /usr/bin/xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+  fail "Xcode's first launch is not finished. Run: sudo xcodebuild -runFirstLaunch"
+fi
+
+# The local identity when the keychain lists it as valid for code signing, else - for ad hoc.
+identity=-
+if /usr/bin/security find-identity -v -p codesigning 2>/dev/null | /usr/bin/grep -qF "\"$identity_name\""; then
+  identity=$identity_name
+fi
+commit=$(/usr/bin/git -C $checkout rev-parse HEAD 2>/dev/null) || commit=unknown
+
+# The Identifier and CDHash lines of an app's signature, in that order.
+signature() {
+  /usr/bin/codesign -d -vvv "$1" 2>&1 | /usr/bin/grep -E '^(Identifier|CDHash)=' || true
+}
+recorded() {
+  local line
+  [[ -f $record ]] || return 0
+  while IFS= read -r line; do
+    [[ $line != $1=* ]] || { print -r -- "${line#*=}"; return 0; }
+  done < $record
+}
+# The installed app is the copy this script built, unchanged since.
+ours() {
+  local cdhash=$(recorded cdhash)
+  [[ -n $cdhash && $(recorded app) == $app && -d $app && ! -L $app ]] &&
+    [[ $(signature $app) == "Identifier=$bundle_id"$'\n'"CDHash=$cdhash" ]]
+}
+# Matches the PostMalone that runs from the install path, and not a copy elsewhere. A loop, not a
+# substitution: an empty pattern would make pkill -f match every process you own.
+process() {
+  local executable=$app/Contents/MacOS/PostMalone special='[].*^$+?(){}|\' char pattern=
+  for char in "${(@s::)executable}"; do
+    [[ $special != *"$char"* ]] || pattern+='\'
+    pattern+=$char
+  done
+  print -r -- "^$pattern( |\$)"
+}
+
+if [[ -e $app || -L $app ]] && { [[ -L $app || ! -d $app ]] || [[ $(signature $app) != Identifier=$bundle_id$'\n'* ]]; }; then
+  fail "$app is not PostMalone; move it aside first."
+fi
+if (( ! force )) && [[ $commit != unknown && $(recorded commit) == $commit && $(recorded identity) == $identity ]] && ours; then
+  print -r -- "PostMalone is up to date at ${commit[1,12]}."
+  exit 0
+fi
+
+mkdir -p -- $root
+log=$root/build.log
+print -r -- "Building PostMalone ${commit[1,12]} from $checkout. The log is $log."
+if ! /usr/bin/xcodebuild -project $checkout/PostMalone.xcodeproj -scheme PostMalone -configuration Release \
+    -derivedDataPath $root/DerivedData CODE_SIGN_IDENTITY=$identity CODE_SIGN_STYLE=Manual build >| $log 2>&1; then
+  fail "The build failed. See $log"
+fi
+built=$root/DerivedData/Build/Products/Release/PostMalone.app
+if ! /usr/bin/codesign --verify --strict $built 2>/dev/null ||
+   [[ $(signature $built) != Identifier=$bundle_id$'\n'CDHash=* ]]; then
+  fail "The build did not produce a signed $bundle_id app: $built"
+fi
+
+# Copy beside the target first, so the swap is two renames.
+stage=$(mktemp -d "${app:h}/.postmalone.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+/usr/bin/ditto $built $stage/PostMalone.app
+running=0
+if /usr/bin/pgrep -f -- "$(process)" >/dev/null 2>&1; then
+  running=1
+  /usr/bin/pkill -f -- "$(process)" || true
+  for (( waited = 0; waited < 50; waited++ )); do
+    /usr/bin/pgrep -f -- "$(process)" >/dev/null 2>&1 || break
+    sleep 0.1
+  done
+fi
+[[ ! -e $app ]] || mv -- $app $stage/previous.app
+if ! mv -- $stage/PostMalone.app $app; then
+  [[ ! -d $stage/previous.app ]] || mv -- $stage/previous.app $app
+  fail "Could not install $app"
+fi
+
+cdhash=$(signature $app)
+print -rl -- "commit=$commit" "identity=$identity" "app=$app" "cdhash=${cdhash#*$'\n'CDHash=}" >| $record.tmp
+mv -- $record.tmp $record
+if [[ $identity == - ]]; then
+  print -r -- "Installed $app, signed ad hoc. Grant Accessibility again in System Settings for auto-paste."
+else
+  print -r -- "Installed $app, signed with $identity_name."
+fi
+if (( running )); then
+  /usr/bin/open $app
+else
+  print -r -- 'Open PostMalone and press Shift-Command-C for clipboard history.'
+fi
